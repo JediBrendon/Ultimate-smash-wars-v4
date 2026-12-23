@@ -23,6 +23,13 @@ jobs:
           if ($all.Count -gt 0 -and $zs.Count -eq 0) {   # only the other edition's zip is in the repo: build that one instead of failing
             $zs = @($all | Select-Object -Last 1); $edition = if ($zs[0].Name -match 'unlocked') { 'unlocked' } else { 'normal' }
             Write-Host "::warning::No zip for the edition you picked - building the one in the repo instead: $($zs[0].Name) ($edition)" }
+          if ($zs.Count -gt 1) {   # several zips (an old one left beside the new, or 'name (1).zip' from a re-upload): build only the newest, by the BUILD_ID inside
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $best = $null; $bestId = ''
+            foreach ($z in $zs) { $id = ''; try { $a = [System.IO.Compression.ZipFile]::OpenRead($z.FullName); $e = $a.Entries | Where-Object { $_.FullName -match 'BUILD_ID\.txt$' } | Select-Object -First 1
+                if ($e) { $r = New-Object System.IO.StreamReader($e.Open()); $id = $r.ReadToEnd().Trim(); $r.Close() }; $a.Dispose() } catch { }
+              Write-Host "Found $($z.Name): build $id"; if ($id -gt $bestId) { $bestId = $id; $best = $z } }
+            if ($best) { $zs = @($best); Write-Host "::notice::Using the newest zip: $($best.Name) (build $bestId)" } }
           Write-Host "Edition: $edition"
           if ($zs) {
             $dest = Join-Path $env:RUNNER_TEMP 'proj'; Remove-Item -Recurse -Force $dest -ErrorAction SilentlyContinue
