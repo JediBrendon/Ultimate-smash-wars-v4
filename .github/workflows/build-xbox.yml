@@ -20,7 +20,9 @@ jobs:
           $edition = '${{ inputs.edition }}'; if (-not $edition) { $edition = 'normal' }
           $all = @(@(Get-ChildItem -Recurse -Filter 'uswV4_xbox*.zip' -ErrorAction SilentlyContinue) + @(Get-ChildItem -Recurse -Filter 'lsw_xbox*.zip' -ErrorAction SilentlyContinue) | Where-Object { $_.FullName -notmatch '\\.git\\' } | Sort-Object Name)
           if ($edition -eq 'unlocked') { $zs = @($all | Where-Object { $_.Name -match 'unlocked' }) } else { $zs = @($all | Where-Object { $_.Name -notmatch 'unlocked' }) }
-          if ($all.Count -gt 0 -and $zs.Count -eq 0) { throw "Edition '$edition' chosen, but no matching zip in the repo (found: $($all.Name -join ', ')). Upload uswV4_xbox_AAA.zip for normal or uswV4_xbox_AAA_unlocked.zip for unlocked." }
+          if ($all.Count -gt 0 -and $zs.Count -eq 0) {   # only the other edition's zip is in the repo: build that one instead of failing
+            $zs = @($all | Select-Object -Last 1); $edition = if ($zs[0].Name -match 'unlocked') { 'unlocked' } else { 'normal' }
+            Write-Host "::warning::No zip for the edition you picked - building the one in the repo instead: $($zs[0].Name) ($edition)" }
           Write-Host "Edition: $edition"
           if ($zs) {
             $dest = Join-Path $env:RUNNER_TEMP 'proj'; Remove-Item -Recurse -Force $dest -ErrorAction SilentlyContinue
