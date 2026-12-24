@@ -89,6 +89,10 @@ jobs:
         shell: pwsh
         run: |
           cd $env:PROJECT_DIR
+          # a fresh package version every run (1.0.<build>.<run>), so the Xbox never mixes this install up with an older or half-installed copy of the same version
+          $bid = (Get-Content BUILD_ID.txt -Raw).Trim(); $bn = if ($bid -match '-(\d+)-V4') { [int]$Matches[1] } else { 0 }; $ver = "1.0.$bn.$([int]$env:GITHUB_RUN_NUMBER % 65535)"
+          $mf = 'xbox\Package.appxmanifest'; $x = Get-Content $mf -Raw; $x = $x -replace '(<Identity [^>]*Version=")[0-9.]+(")', "`${1}$ver`${2}"; Set-Content $mf $x -Encoding utf8
+          Write-Host "Package version: $ver"
           msbuild xbox\USW.vcxproj /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=$env:SDKVER `
             /p:AppxBundle=Never /p:UapAppxPackageBuildMode=SideloadOnly /p:AppxPackageSigningEnabled=true `
             /p:PackageCertificateKeyFile="$env:PROJECT_DIR\build\usw.pfx" /p:PackageCertificatePassword=usw-dev `
@@ -105,6 +109,19 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item "$env:PROJECT_DIR\build\appx\*" out -Recurse
+          # the VCLibs framework package the appx needs (Device Portal asks for it under Dependencies): msbuild does not always copy it, so take it from the SDK
+          New-Item -ItemType Directory -Force out\Dependencies\x64 | Out-Null
+          $have = @(Get-ChildItem out -Recurse -Filter 'Microsoft.VCLibs*.appx' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'x64' })
+          if ($have.Count -eq 0) {
+            $roots = @("${env:ProgramFiles(x86)}\Microsoft SDKs\Windows Kits\10\ExtensionSDKs\Microsoft.VCLibs", "${env:ProgramFiles(x86)}\Microsoft SDKs\Windows Kits\10\ExtensionSDKs\Microsoft.VCLibs.Desktop", "${env:ProgramFiles}\Microsoft Visual Studio")
+            $vc = @(); foreach ($r in $roots) { if (Test-Path $r) { $vc += @(Get-ChildItem $r -Recurse -Filter 'Microsoft.VCLibs.x64.14.00.appx' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'Retail' -and $_.FullName -notmatch 'Desktop' }) } }
+            if ($vc.Count -eq 0) { foreach ($r in $roots) { if (Test-Path $r) { $vc += @(Get-ChildItem $r -Recurse -Filter 'Microsoft.VCLibs.x64*.appx' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch 'Debug' }) } } }
+            if ($vc.Count -eq 0) { throw 'Microsoft.VCLibs.x64.14.00.appx not found on the build machine' }
+            Copy-Item $vc[0].FullName out\Dependencies\x64\ ; Write-Host "Added dependency: $($vc[0].FullName)"
+          } else { foreach ($h in $have) { if ($h.DirectoryName -ne (Resolve-Path out\Dependencies\x64).Path) { Copy-Item $h.FullName out\Dependencies\x64\ -Force } } }
+          # the app itself goes at the top of the artifact, so it is easy to find on a phone
+          Get-ChildItem out -Recurse -Include *.appx,*.msix | Where-Object { $_.FullName -notmatch 'Dependencies' -and $_.DirectoryName -ne (Resolve-Path out).Path } | ForEach-Object { Copy-Item $_.FullName out\ -Force }
+          Write-Host '===== ARTIFACT ====='; Get-ChildItem out -Recurse | Where-Object { -not $_.PSIsContainer } | ForEach-Object { Write-Host "$($_.FullName.Substring((Resolve-Path out).Path.Length + 1))  ($($_.Length) bytes)" }
           Copy-Item "$env:PROJECT_DIR\build\usw.cer" out
           Copy-Item "$env:PROJECT_DIR\xbox\README_XBOX.txt" out
       - uses: actions/upload-artifact@v4
